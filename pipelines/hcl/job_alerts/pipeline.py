@@ -4,7 +4,8 @@ from config.hcl_config import HCL_CONFIG
 from connectors.hcl_connector import HCL_CONNECTOR
 from exceptions.RecoverableError import RecoverableError
 from framework.base_pipeline import BasePipeline
-from framework.logger import get_logger, log_exception
+from framework.logger import get_logger, log_exception, add_file_handler
+from framework.paths import LOG_DIR
 from .extract import extract_data
 from .transform import transform
 from .schedule import IntervalResolver
@@ -25,6 +26,9 @@ class HCL_JOB_ALERTS(BasePipeline):
         self.hcl_config = HCL_CONFIG(file="hcl_config.yaml",
                             pipeline_name=self.pipeline_name)
         self.logger = get_logger(self.pipeline_name)
+        # The connector, schedule lookups and the orchestrator worker all log
+        # under this same name, so the file holds the full trace of each run.
+        add_file_handler(self.logger, LOG_DIR / "HCL_JOB_ALERTS.log")
         self.connector = HCL_CONNECTOR(config=self.hcl_config)
         self.resolver = IntervalResolver(
             connector=self.connector,
