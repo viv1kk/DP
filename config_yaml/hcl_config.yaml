@@ -1,0 +1,27 @@
+pipelines:
+  HCL_JOB_ALERTS:
+    api:
+      # HCL Workload Automation REST API v2 (reference: docs/hcl/WA_API3_v2.json)
+      base_url: "https://eurdc01eaql049.nws.nexperia.com:31116"
+      header: |
+        {"Accept": "application/json", "Include-Count": "true"}
+      page_limit: 500
+      retry_count: 3
+      timeout: 60
+      verify_ssl: false
+
+    api_credentials:
+      # API key created in the Dynamic Workload Console, sent as a Bearer token.
+      api_token: ${HCL_WA_API_TOKEN}
+
+    alerts:
+      # Current-run commonStatus values that trigger each alert.
+      error_statuses: ["ERROR"]
+      running_statuses: ["RUNNING"]
+      # RUNNING longer than interval_multiplier x the job's run interval -> alert.
+      # 7.5 matches the requirement example: a 2 min job running > 15 min.
+      interval_multiplier: 7.5
+      # Jobs with no schedule (e.g. ad-hoc USERJOBS submissions) have no interval.
+      unknown_interval_max_runtime_minutes: 120
+      # Job stream definitions and run cycle groups change rarely; refetch after this.
+      schedule_cache_minutes: 360
