@@ -39,6 +39,8 @@ tests/
 # --- Runtime output ----------------------------------------------------
 # bacc_server.log is written by the run-bacc-deployment driver.
 *.log
+# Pipeline log files and their rotated copies (*.log.1, *.log.2, ...).
+logs/
 # Previous data file versions kept by the maintenance API on each replace.
 data/**/archive/
 

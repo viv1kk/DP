@@ -1,5 +1,8 @@
 import logging
 import os
+from logging.handlers import RotatingFileHandler
+
+FORMAT = "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
 
 def get_logger(name)->logging.Logger:
 
@@ -11,9 +14,7 @@ def get_logger(name)->logging.Logger:
 
         handler = logging.StreamHandler()
 
-        formatter = logging.Formatter(
-            "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
-        )
+        formatter = logging.Formatter(FORMAT)
 
         handler.setFormatter(formatter)
 
@@ -26,6 +27,23 @@ def get_logger(name)->logging.Logger:
         logger.propagate = False
 
     return logger
+
+
+def add_file_handler(logger: logging.Logger, path, max_bytes: int = 5 * 1024 * 1024, backups: int = 5):
+    """Also write `logger` to `path`, rotating at max_bytes and keeping `backups` old files.
+
+    Safe to call more than once for the same file (each pipeline instance
+    calls it): the handler is only added the first time.
+    """
+    path = os.path.abspath(path)
+    for h in logger.handlers:
+        if isinstance(h, logging.FileHandler) and h.baseFilename == path:
+            return
+
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    handler = RotatingFileHandler(path, maxBytes=max_bytes, backupCount=backups, encoding="utf-8")
+    handler.setFormatter(logging.Formatter(FORMAT))
+    logger.addHandler(handler)
 
 
 def format_error(exc: BaseException, max_causes: int = 4, max_length: int = 500) -> str:
