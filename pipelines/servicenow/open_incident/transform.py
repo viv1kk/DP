@@ -26,6 +26,7 @@ SCHEMA = {
     'state': 'str',
     'reassignment_count': 'int',
     'assigned_to': 'str',
+    'assigned_to_email': 'str',
     'closed_at': 'datetime64[ns]',
     'impact': 'str',
     'business_service': 'str',
@@ -162,6 +163,8 @@ def _deduplicate_by_sys_id(df: pd.DataFrame) -> pd.DataFrame:
 def _preprocess_data(data)->pd.DataFrame:
     flat_data = _flatten_data(data)    
     df = pd.DataFrame(flat_data)
+    # Dot-walked API field; renamed so the SQL column needs no quoting
+    df = df.rename(columns={"assigned_to.email": "assigned_to_email"})
     df = _enforce_schema(df)
     df = _deduplicate_by_sys_id(df)
     return df
