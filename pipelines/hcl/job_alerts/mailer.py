@@ -1,21 +1,19 @@
-"""Alert digest mails for HCL WA job alerts.
+"""Alert mails for HCL WA job alerts: one mail per alert.
 
-Each run sends one mail listing every alert still to mail, as a table. A
-digest larger than `max_rows_per_mail` rows or `max_mail_kb` is split into
-parts ("part 1/2").
+Each alert (one alert type on one job run) gets its own mail, with the
+alert's details as a table and a link to the Dynamic Workload Console.
 
 A sender has send(message) and reports a failure with one of:
 
 MailUnavailable  The mail server could not be used: unreachable, login
-                 refused, or a temporary (4xx) error. Not the alerts' fault,
-                 so the attempt is not counted and they are tried again on the
+                 refused, or a temporary (4xx) error. Not the alert's fault,
+                 so the attempt is not counted and it is tried again on the
                  next run.
 MailRejected     The server refused this mail itself: a permanent (5xx) error
-                 such as a bad recipient or a mail that is too big. Counted
-                 towards max_attempts.
+                 such as a bad recipient. Counted towards max_attempts.
 
 Any other exception is treated as MailUnavailable: when it is unclear why a
-send failed, the alerts are kept rather than given up on.
+send failed, the alert is kept rather than given up on.
 
 The transport (SMTP relay, Microsoft Graph) is not decided yet; `log` writes
 the mail to the pipeline log instead of sending it.
@@ -23,7 +21,7 @@ the mail to the pipeline log instead of sending it.
 import fnmatch
 import html
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from .alerts import JOB_ERROR, JOB_LONG_RUNNING
 from .load import CET, IST
 
@@ -44,7 +42,7 @@ class Message:
     to: list
     cc: list
     sender: str
-    alert_keys: list = field(default_factory=list)
+    alert_key: str = ""
 
 
 class LogSender:
@@ -83,15 +81,12 @@ def is_excluded(alert:dict, rules:list)->bool:
     return False
 
 
-# --- digest -------------------------------------------------------------------
+# --- mail ---------------------------------------------------------------------
 
-TYPE_LABELS = {JOB_ERROR: "Error", JOB_LONG_RUNNING: "Long running"}
+TYPE_LABELS = {JOB_ERROR: "error", JOB_LONG_RUNNING: "long running"}
 
-HEADERS = ["Alert", "Job", "Job no.", "Folder", "Status", "RC", "Started (CET / IST)",
-           "Runtime (min)", "Threshold (min)", "Avg runtime (min)", "Details", "First detected (CET / IST)"]
-
-CELL = "border:1px solid #c8c8c8;padding:4px 6px;vertical-align:top;font-size:12px"
-HEAD = CELL + ";background:#f0f0f0;text-align:left"
+CELL = "border:1px solid #c8c8c8;padding:4px 8px;vertical-align:top;font-size:13px"
+LABEL = CELL + ";background:#f0f0f0;font-weight:bold;white-space:nowrap"
 
 
 def _when(value)->str:
@@ -101,121 +96,79 @@ def _when(value)->str:
         cet, ist = value.astimezone(CET), value.astimezone(IST)
     except (AttributeError, ValueError):
         return str(value)
-    return f"{cet:%Y-%m-%d %H:%M} / {ist:%H:%M}"
+    return f"{cet:%Y-%m-%d %H:%M} CET / {ist:%Y-%m-%d %H:%M} IST"
 
 
 def _num(value)->str:
     if value is None:
         return ""
     try:
-        return f"{float(value):g}"
+        number = float(value)
     except (TypeError, ValueError):
         return str(value)
+    # Whole numbers (job numbers, return codes) in full; others to 0.1.
+    return str(int(number)) if number.is_integer() else f"{number:.1f}"
 
 
-def _cells(alert:dict)->list:
-    job = f"{alert.get('job_stream_workstation') or ''}#{alert.get('job_stream_name') or ''}.{alert.get('job_name') or ''}"
-    status = alert.get("internal_status") or alert.get("common_status") or ""
-    return [
-        TYPE_LABELS.get(alert["alert_type"], alert["alert_type"]),
-        job,
-        _num(alert.get("job_number")),
-        alert.get("folder") or "",
-        status,
-        _num(alert.get("return_code")) if alert["alert_type"] == JOB_ERROR else "",
-        _when(alert.get("actual_start_time")),
-        _num(alert.get("runtime_minutes")),
-        _num(alert.get("threshold_minutes")),
-        _num(alert.get("average_runtime_minutes")),
-        alert.get("alert_message") or "",
-        _when(alert.get("first_detected_at")),
+def _job(alert:dict)->str:
+    return (f"{alert.get('job_stream_workstation') or ''}#{alert.get('job_stream_name') or ''}"
+            f".{alert.get('job_name') or ''}")
+
+
+def _fields(alert:dict)->list:
+    """(label, value) rows of the mail; empty values are left out."""
+    error = alert["alert_type"] == JOB_ERROR
+    status = " / ".join(x for x in (alert.get("common_status"), alert.get("internal_status")) if x)
+    rows = [
+        ("Alert", TYPE_LABELS.get(alert["alert_type"], alert["alert_type"]).capitalize()),
+        ("Details", alert.get("alert_message") or ""),
+        ("Job", _job(alert)),
+        ("Job number", _num(alert.get("job_number"))),
+        ("Workstation", alert.get("workstation") or ""),
+        ("Folder", alert.get("folder") or ""),
+        ("Status", status),
+        ("Return code", _num(alert.get("return_code")) if error else ""),
+        ("Scheduled", _when(alert.get("sched_time"))),
+        ("Started", _when(alert.get("actual_start_time"))),
+        ("Ended", _when(alert.get("actual_end_time")) if error else ""),
+        ("Runtime (min)", _num(alert.get("runtime_minutes"))),
+        ("Threshold (min)", _num(alert.get("threshold_minutes"))),
+        ("Interval (min)", _num(alert.get("interval_minutes"))),
+        ("Average runtime (min)", _num(alert.get("average_runtime_minutes"))),
+        ("First detected", _when(alert.get("first_detected_at"))),
     ]
+    return [(label, value) for label, value in rows if value]
 
 
-def _html_row(alert:dict)->str:
-    color = "#b00020" if alert["alert_type"] == JOB_ERROR else "#9a6700"
-    cells = _cells(alert)
-    first = f'<td style="{CELL};color:{color};font-weight:bold">{html.escape(cells[0])}</td>'
-    rest = "".join(f'<td style="{CELL}">{html.escape(c)}</td>' for c in cells[1:])
-    return f"<tr>{first}{rest}</tr>"
-
-
-def _text_row(alert:dict)->str:
-    c = _cells(alert)
-    return f"- {c[0]}: {c[1]} (job {c[2]}, {c[3]}) {c[10]}; started {c[6]}"
-
-
-def _subject(environment, alerts, part, parts):
-    errors = sum(a["alert_type"] == JOB_ERROR for a in alerts)
-    long_running = len(alerts) - errors
-    counts = ", ".join(x for x in (
-        f"{errors} error{'s' * (errors != 1)}" if errors else "",
-        f"{long_running} long running" if long_running else "",
-    ) if x)
-    suffix = f" (part {part}/{parts})" if parts > 1 else ""
+def build_message(alert:dict, *, environment:str, dwc_url:str, sender:str, to:list, cc:list)->Message:
+    """The mail for one alert."""
     prefix = f"[{environment}] " if environment else ""
-    return f"{prefix}HWA job alerts: {counts}{suffix}"
+    label = TYPE_LABELS.get(alert["alert_type"], alert["alert_type"])
+    subject = (f"{prefix}HWA job {label}: {_job(alert)} (job {_num(alert.get('job_number'))})"
+               f" - {alert.get('alert_message') or ''}").rstrip(" -")
 
-
-def _body(alerts, rows_html, environment, dwc_url, part, parts):
-    intro = (f"{len(alerts)} new HCL Workload Automation job alert{'s' * (len(alerts) != 1)}"
-             + (f" ({environment})" if environment else "")
-             + (f", part {part} of {parts}" if parts > 1 else "") + ".")
+    fields = _fields(alert)
+    rows = "".join(f'<tr><td style="{LABEL}">{html.escape(k)}</td><td style="{CELL}">{html.escape(v)}</td></tr>'
+                   for k, v in fields)
+    color = "#b00020" if alert["alert_type"] == JOB_ERROR else "#9a6700"
     link = (f'<p style="font-size:13px">Open the <a href="{html.escape(dwc_url, quote=True)}">'
             f"Dynamic Workload Console</a>.</p>" if dwc_url else "")
-    head = "".join(f'<th style="{HEAD}">{html.escape(h)}</th>' for h in HEADERS)
-    return (
+    body = (
         '<html><body style="font-family:Segoe UI,Arial,sans-serif">'
-        f'<p style="font-size:13px">{html.escape(intro)}</p>{link}'
-        f'<table style="border-collapse:collapse">'
-        f"<thead><tr>{head}</tr></thead><tbody>{''.join(rows_html)}</tbody></table>"
+        f'<p style="font-size:14px;color:{color};font-weight:bold">HCL Workload Automation job {html.escape(label)}'
+        f'{html.escape(f" ({environment})" if environment else "")}</p>'
+        f'<table style="border-collapse:collapse">{rows}</table>{link}'
         '<p style="font-size:11px;color:#666">Each alert is mailed once per job run. '
         "Sent by the BACC HCL_JOB_ALERTS pipeline.</p></body></html>"
     )
+    text = "\n".join([f"HCL Workload Automation job {label}" + (f" ({environment})" if environment else ""), ""]
+                     + [f"{k}: {v}" for k, v in fields]
+                     + (["", f"Dynamic Workload Console: {dwc_url}"] if dwc_url else []))
+
+    return Message(subject=subject, html=body, text=text, to=list(to), cc=list(cc), sender=sender,
+                   alert_key=alert["alert_key"])
 
 
-def _text(alerts, environment, dwc_url, part, parts):
-    lines = [f"{len(alerts)} new HCL Workload Automation job alerts"
-             + (f" ({environment})" if environment else "")
-             + (f", part {part} of {parts}" if parts > 1 else "") + ":", ""]
-    lines += [_text_row(a) for a in alerts]
-    if dwc_url:
-        lines += ["", f"Dynamic Workload Console: {dwc_url}"]
-    return "\n".join(lines)
-
-
-def _order(alert):
+def mail_order(alert:dict):
+    """Errors first, then oldest first."""
     return (alert["alert_type"] != JOB_ERROR, str(alert.get("first_detected_at") or ""), alert["alert_key"])
-
-
-def build_messages(alerts:list, *, environment:str, dwc_url:str, sender:str, to:list, cc:list,
-                   max_rows_per_mail:int, max_mail_kb:float)->list:
-    """The digest mail(s) for `alerts`: errors first, then by first detection."""
-    alerts = sorted(alerts, key=_order)
-    max_bytes = max_mail_kb * 1024
-    overhead = len(_body([], [], environment, dwc_url, 1, 1).encode())
-
-    parts, current, size = [], [], overhead
-    for alert in alerts:
-        row = _html_row(alert)
-        # HTML and text body both go into the mail; the text row is the smaller.
-        row_size = 2 * len(row.encode())
-        if current and (len(current) >= max_rows_per_mail or size + row_size > max_bytes):
-            parts.append(current)
-            current, size = [], overhead
-        current.append((alert, row))
-        size += row_size
-    if current:
-        parts.append(current)
-
-    messages = []
-    for i, part in enumerate(parts, start=1):
-        part_alerts = [a for a, _ in part]
-        messages.append(Message(
-            subject=_subject(environment, part_alerts, i, len(parts)),
-            html=_body(part_alerts, [r for _, r in part], environment, dwc_url, i, len(parts)),
-            text=_text(part_alerts, environment, dwc_url, i, len(parts)),
-            to=list(to), cc=list(cc), sender=sender,
-            alert_keys=[a["alert_key"] for a in part_alerts],
-        ))
-    return messages

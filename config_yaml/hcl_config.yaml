@@ -49,14 +49,14 @@ pipelines:
       schedule_failure_retry_minutes: 15
 
     email:
-      # One digest mail per run listing the alerts not mailed yet; each alert
-      # (one job run) is mailed once. State is kept in `notifications` below,
-      # so nothing is lost or sent twice across a restart.
+      # One mail per alert (one alert type on one job run), sent once. State
+      # is kept in `notifications` below, so nothing is lost or sent twice
+      # across a restart.
       # Only PROD sends mail. While false, alerts are still recorded as
       # PENDING (and expire as they clear); the ones still open are mailed
       # once it is switched on.
       enabled: false
-      # Shown in the subject: "[QA] HWA job alerts: ...".
+      # Shown in the subject: "[QA] HWA job error: ...".
       environment: "QA"
       # How mail is sent. Only "log" (write the mail to the log) exists until
       # the transport (SMTP relay / Microsoft Graph) is decided.
@@ -66,11 +66,8 @@ pipelines:
       cc: []
       # Link to the Dynamic Workload Console in every mail ("" for none).
       dwc_url: "https://eurdc01eaql051.nws.nexperia.com:9443/console/"
-      # A digest bigger than either limit is split into parts.
-      max_rows_per_mail: 200
-      max_mail_kb: 5000
       # Times the mail server may refuse a mail (permanent 5xx error) before
-      # its alerts are marked FAILED. Runs where the server is unreachable or
+      # the alert is marked FAILED. Runs where the server is unreachable or
       # answers with a temporary error are not counted.
       max_attempts: 3
       # Alerts never mailed (still shown in HCL_JOB_ALERTS). A rule matches

@@ -37,8 +37,6 @@ class HCL_CONFIG:
         self.email_to = list(email.get("to") or [])
         self.email_cc = list(email.get("cc") or [])
         self.email_dwc_url = str(email.get("dwc_url") or "")
-        self.email_max_rows_per_mail = max(1, int(email.get("max_rows_per_mail", 200)))
-        self.email_max_mail_kb = float(email.get("max_mail_kb", 5000))
         self.email_max_attempts = max(1, int(email.get("max_attempts", 3)))
         self.email_exclude = [dict(rule) for rule in (email.get("exclude") or [])]
         allowed = {"job_stream_workstation", "job_stream_name", "job_name", "workstation", "folder"}

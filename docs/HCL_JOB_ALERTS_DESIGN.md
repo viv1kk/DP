@@ -1,6 +1,6 @@
 # HCL job alerts: email specification and design decisions
 
-How `HCL_JOB_ALERTS` mails its alerts, and why it is built this way. For how to run and configure the pipeline, see [HCL_JOB_ALERTS.md](HCL_JOB_ALERTS.md). Agreed on 2026-12-14.
+How `HCL_JOB_ALERTS` mails its alerts, and why it is built this way. For how to run and configure the pipeline, see [HCL_JOB_ALERTS.md](HCL_JOB_ALERTS.md). Agreed on 2026-12-14; changed on 2026-12-15 to one mail per alert (see D9).
 
 ## Specification
 
@@ -30,8 +30,8 @@ How `HCL_JOB_ALERTS` mails its alerts, and why it is built this way. For how to 
 
 | # | Rule |
 |---|---|
-| S13 | One digest mail per run, with the new alerts as a table and a link to the Dynamic Workload Console. |
-| S14 | A digest that is too large is split into parts (by rows and by size). |
+| S13 | Each alert gets a mail of its own, with the alert's details as a table and a link to the Dynamic Workload Console. *(Changed 2026-12-15; was one digest mail per run.)* |
+| S14 | *(Withdrawn 2026-12-15: splitting a large digest into parts. No longer needed with one mail per alert.)* |
 | S15 | Failed sends are retried on the following runs. Only attempts made while the pipeline and the mail server are working count: a permanent refusal by the server counts, an unreachable server or a temporary error does not. After 3 counted attempts the alert is marked `FAILED`. |
 | S16 | One fixed recipient list, the same for every job. |
 | S17 | Only PROD sends mail. Test environments may send to a test recipient. The environment is shown in the subject. |
@@ -48,15 +48,15 @@ How `HCL_JOB_ALERTS` mails its alerts, and why it is built this way. For how to 
 ```
 extract -> transform -> detect -> track -> load HCL_JOB_ALERTS -> notify
                                                                     |
-                                       HCL_JOB_ALERT_NOTIFICATIONS <-+-> digest mail(s)
+                                       HCL_JOB_ALERT_NOTIFICATIONS <-+-> one mail per alert
 ```
 
 `notify()` runs last in the same run as detection (`pipeline.py`). It:
 
 1. drops alerts that match `email.exclude`;
 2. records the rest in `HCL_JOB_ALERT_NOTIFICATIONS` and gets back the ones to mail (`notifications.py`, `NotificationStore.sync`, one transaction);
-3. builds the digest mail(s) (`mailer.py`, `build_messages`) and sends each part;
-4. marks the alerts of each part `SENT`, or records the failure.
+3. builds a mail for each of them, errors first (`mailer.py`, `build_message`), and sends it;
+4. marks the alert `SENT`, or records the failure.
 
 Status of a row in `HCL_JOB_ALERT_NOTIFICATIONS`:
 
@@ -115,13 +115,17 @@ If a run's alert clears (for example the job is set to SUCC) and later reappears
 The mail sender raises one of two errors:
 
 - `MailRejected`: the server refused this mail permanently (5xx, for example a bad recipient or a mail too big). It counts, and after `max_attempts` (3) the alerts become `FAILED`.
-- `MailUnavailable`: the server is unreachable, refuses the login, or answers with a temporary 4xx error. It does not count. The alerts stay `PENDING` until the server is back or the alert clears, and the remaining parts of the digest are not tried in that run.
+- `MailUnavailable`: the server is unreachable, refuses the login, or answers with a temporary 4xx error. It does not count. The alerts stay `PENDING` until the server is back or the alert clears, and the remaining alerts are not tried in that run.
 
 An error that is neither is handled like `MailUnavailable`. When the cause is unclear, the alerts are kept rather than given up on. They cannot be retried forever: they expire when their alert clears.
 
-### D9. One digest per run, split by rows and size
+### D9. One mail per alert
 
-One mail per alert would flood the inbox when many jobs fail together, for example when a workstation goes down. A digest is split at `max_rows_per_mail` (200) rows or `max_mail_kb` (5000 KB), whichever comes first, because a mail can be too big for the server to accept. Each part is marked `SENT` on its own, so a failed part does not resend the ones that went through.
+**Changed on 2026-12-15.** The first version sent one digest per run, with all new alerts as a table, split into parts by row count and size. The requirement changed to one mail per alert.
+
+With one mail per alert, the mail and the alert match one to one. Sent, refused and retried are tracked per alert, and the splitting by rows and size (`max_rows_per_mail`, `max_mail_kb`) is gone. Mails are sent errors first, then oldest first.
+
+**Accepted cost:** when many jobs fail together, for example when a workstation goes down, every alert sends its own mail in the same run. At go-live, every alert already open is mailed (S18). If that becomes a problem, the options are a cap on mails per run (the rest stay `PENDING` for the next run) or going back to a digest for runs over a threshold.
 
 ### D10. `email.enabled` off by default; state is still recorded while off
 
@@ -145,5 +149,5 @@ Only one instance runs (S19), so rows are not claimed before sending. If two ins
 |---|---|
 | `pipelines/hcl/job_alerts/pipeline.py` | `notify()`: the order of the steps above and the handling of send results |
 | `pipelines/hcl/job_alerts/notifications.py` | `NotificationStore`: the table and the status changes |
-| `pipelines/hcl/job_alerts/mailer.py` | Digest layout and splitting, exclusions, the sender interface and its errors |
+| `pipelines/hcl/job_alerts/mailer.py` | Mail layout (one per alert), exclusions, the sender interface and its errors |
 | `config_yaml/hcl_config.yaml` | `email` and `notifications` settings |

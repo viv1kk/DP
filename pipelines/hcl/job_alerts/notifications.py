@@ -37,9 +37,21 @@ ALERT_FIELDS = [
 ERROR_COLUMN_LENGTH = 1000
 
 
+def _sql_time(value:datetime, tz)->str:
+    """Aware datetime -> 'YYYY-MM-DD HH:MM:SS' wall time in `tz`.
+
+    Sent as text, not as a datetime: the legacy "SQL Server" ODBC driver does
+    not know DATETIME2 and rejects a datetime parameter for it with "String
+    data, right truncation". SQL Server converts this format to DATETIME2
+    unambiguously, whatever the driver or DATEFORMAT.
+    """
+    naive = _naive(value, tz)
+    return None if naive is None else naive.strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _times(value:datetime)->tuple:
-    """(CET, IST) naive wall times of an aware datetime."""
-    return _naive(value, CET), _naive(value, IST)
+    """(CET, IST) wall times of an aware datetime, as SQL text."""
+    return _sql_time(value, CET), _sql_time(value, IST)
 
 
 def _executemany(cursor, query, rows):
@@ -74,7 +86,7 @@ class NotificationStore:
         """
         t = self.table
         now_cet, now_ist = _times(now)
-        cutoff_ist = _naive(now - self.retention, IST)
+        cutoff_ist = _sql_time(now - self.retention, IST)
         open_alerts = {a["alert_key"]: a for a in alerts}
 
         def txn(cursor):

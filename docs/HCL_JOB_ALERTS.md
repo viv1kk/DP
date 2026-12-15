@@ -11,7 +11,7 @@ Every run fully syncs the open alerts to the MSSQL table `HCL_JOB_ALERTS`: the t
 
 New alerts are also written to the log at WARNING level. Each alert is logged once, and again only after it has cleared and come back, or when the job is rerun (a rerun has a new job number).
 
-Alerts are mailed as one digest per run, and each alert is mailed once. See [Email alerts](#email-alerts).
+Each alert is mailed once, in a mail of its own. See [Email alerts](#email-alerts).
 
 ## The `HCL_JOB_ALERTS` table
 
@@ -37,7 +37,7 @@ Create it once, before the first run, with `POST /maintenance/tables/HCL_JOB_ALE
 
 The agreed specification and the reasons behind the design are in [HCL_JOB_ALERTS_DESIGN.md](HCL_JOB_ALERTS_DESIGN.md).
 
-Each run mails the open alerts that have not been mailed yet, as one digest: a table with the alert type, job, job number, folder, status, return code, start time, runtime, threshold, average runtime, reason and first detection time, plus a link to the Dynamic Workload Console. A digest over `max_rows_per_mail` rows or `max_mail_kb` is split into parts (`part 1/2`).
+Each run mails every open alert that has not been mailed yet, one mail per alert, errors first. The subject names the alert, e.g. `[QA] HWA job error: /GRC#JOBS.TEST_GRC_3 (job 86013377) - ABEND rc=1`. The body is a table with the alert type, details, job, job number, workstation, folder, status, return code, scheduled, start and end times, runtime, threshold, interval, average runtime and first detection time, plus a link to the Dynamic Workload Console.
 
 **One mail per alert.** An alert is identified by `alert_key` = `<alert_type>|<job_id>|<job_number>`, so:
 
@@ -68,7 +68,7 @@ The rows also record `attempts`, `last_error`, and the first detected, last seen
 
 **Mail server failures.** Nothing is mailed when the run itself fails (HWA or the database unreachable). A send that fails because the mail server is unreachable, refuses the login, or answers with a temporary (4xx) error is not counted: the alerts stay `PENDING` and are tried again on the next run, and the error is noted in `last_error`. Any failure that cannot be classified is treated the same way. Only a permanent refusal of the mail itself (5xx, e.g. a bad recipient or a mail too big) counts towards `max_attempts`.
 
-**Switching it on.** While `email.enabled` is false, alerts are still recorded as `PENDING` and expire as they clear. Once it is switched on, every alert still open is mailed, including any that were already open at go-live. Only PROD is meant to have it on. For testing, point `email.to` at yourself and set `email.environment`, which is shown in the subject (`[QA] HWA job alerts: 2 errors, 1 long running`).
+**Switching it on.** While `email.enabled` is false, alerts are still recorded as `PENDING` and expire as they clear. Once it is switched on, every alert still open is mailed, including any that were already open at go-live. Only PROD is meant to have it on. For testing, point `email.to` at yourself and set `email.environment`, which is shown in the subject (`[QA] HWA job error: ...`).
 
 **Transport.** Not decided yet: `transport: log` writes the mail to the pipeline log. A real sender (SMTP relay or Microsoft Graph) goes in `mailer.py`. It must raise `MailUnavailable` for server or connection problems and `MailRejected` for permanent refusals.
 
@@ -117,7 +117,6 @@ POST /pipeline/register
 | `email.transport` | `log` | How mail is sent. Only `log` (write the mail to the log) for now. |
 | `email.from`, `email.to`, `email.cc` | | Sender and recipients. `to` must be set when `enabled` is true. |
 | `email.dwc_url` | QA console | Dynamic Workload Console link in each mail; `""` for none |
-| `email.max_rows_per_mail`, `email.max_mail_kb` | `200`, `5000` | A digest bigger than either is split into parts |
 | `email.max_attempts` | `3` | Permanent refusals by the mail server before the alerts are marked `FAILED` |
 | `email.exclude` | `[]` | Rules for alerts never mailed: each a map of `job_stream_workstation`, `job_stream_name`, `job_name`, `workstation`, `folder` to a pattern (`*`, `?`, case ignored); a rule matches when all its fields match. Excluded alerts are still in `HCL_JOB_ALERTS`. |
 | `notifications.retention_days` | `30` | How long a notification row is kept after its alert was last seen open |

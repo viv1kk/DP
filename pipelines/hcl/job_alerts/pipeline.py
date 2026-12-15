@@ -17,7 +17,7 @@ from .history import RuntimeHistory
 from .alerts import evaluate, JOB_LONG_RUNNING
 from .load import load_data, read_first_detected
 from .notifications import NotificationStore
-from .mailer import (build_messages, is_excluded, make_sender, MailRejected, MailUnavailable)
+from .mailer import (build_message, mail_order, is_excluded, make_sender, MailRejected, MailUnavailable)
 
 
 def describe(alert:dict)->str:
@@ -231,46 +231,45 @@ class HCL_JOB_ALERTS(BasePipeline):
 
 
     def notify(self, alerts:list):
-        """Mail the open alerts not mailed yet, as one digest (split if large)."""
+        """Mail each open alert not mailed yet, one mail per alert."""
         cfg = self.hcl_config
         now = datetime.now(timezone.utc)
         tracked = [a for a in alerts if not is_excluded(a, cfg.email_exclude)]
         if len(tracked) < len(alerts):
             self.logger.info(f"{len(alerts) - len(tracked)} open alerts excluded from mail")
 
-        pending = self.notifications.sync(alerts=tracked, now=now)
+        pending = sorted(self.notifications.sync(alerts=tracked, now=now), key=mail_order)
         if not pending:
             return
         if not cfg.email_enabled:
             self.logger.info(f"Email disabled: {len(pending)} alerts waiting to be mailed")
             return
 
-        messages = build_messages(
-            pending,
-            environment=cfg.email_environment, dwc_url=cfg.email_dwc_url, sender=cfg.email_from,
-            to=cfg.email_to, cc=cfg.email_cc,
-            max_rows_per_mail=cfg.email_max_rows_per_mail, max_mail_kb=cfg.email_max_mail_kb,
-        )
-        for i, message in enumerate(messages):
+        sent = 0
+        for i, alert in enumerate(pending):
+            message = build_message(alert, environment=cfg.email_environment, dwc_url=cfg.email_dwc_url,
+                                    sender=cfg.email_from, to=cfg.email_to, cc=cfg.email_cc)
             try:
                 self.mail_sender.send(message)
             except MailRejected as e:
                 failed = self.notifications.record_rejection(
-                    message.alert_keys, now, format_error(e), cfg.email_max_attempts)
+                    [message.alert_key], now, format_error(e), cfg.email_max_attempts)
                 self.logger.error(f"Mail server refused '{message.subject}': {format_error(e)}"
-                                  + (f"; {len(failed)} alerts marked FAILED" if failed else ""))
+                                  + ("; alert marked FAILED" if failed else ""))
             except Exception as e:
-                # MailUnavailable, or a failure we cannot classify: keep the
-                # alerts PENDING without counting the attempt, and stop here,
-                # since the remaining parts would fail the same way.
+                # MailUnavailable, or a failure we cannot classify: keep this
+                # and the remaining alerts PENDING without counting the
+                # attempt, and stop here, since the rest would fail the same way.
                 kind = "unavailable" if isinstance(e, MailUnavailable) else "failed unexpectedly"
-                unsent = [k for m in messages[i:] for k in m.alert_keys]
+                unsent = [a["alert_key"] for a in pending[i:]]
                 self.notifications.record_unavailable(unsent, now, format_error(e))
-                self.logger.warning(f"Mail {kind}, {len(unsent)} alerts kept for the next run: {format_error(e)}")
+                self.logger.warning(f"Mail {kind} after {sent} sent, {len(unsent)} alerts kept "
+                                    f"for the next run: {format_error(e)}")
                 return
             else:
-                self.notifications.mark_sent(message.alert_keys, datetime.now(timezone.utc))
-                self.logger.info(f"Mailed '{message.subject}' ({len(message.alert_keys)} alerts)")
+                self.notifications.mark_sent([message.alert_key], datetime.now(timezone.utc))
+                sent += 1
+        self.logger.info(f"Mailed {sent} of {len(pending)} alerts")
 
 
     def load(self, alerts:list):
