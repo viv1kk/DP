@@ -1,0 +1,153 @@
+pipelines:
+  HCL_JOB_ALERTS:
+    api:
+      # HCL Workload Automation REST API v2 (reference: docs/hcl/WA_API3_v2.json)
+      base_url: "https://eurdc01eaql049.nws.nexperia.com:31116"
+      header: |
+        {"Accept": "application/json", "Include-Count": "true"}
+      page_limit: 500
+      # The run cycle group listing costs the server ~0.13 s per row: a 500-row
+      # page takes ~65 s and always hits the timeout. 100 rows is ~15 s a page.
+      run_cycle_group_page_limit: 100
+      # Most requests in flight at once: the pages of a listing after the first,
+      # and the job stream definitions of one run. The server serves them in
+      # parallel (6 run cycle group pages: ~21 s together vs ~90 s one by one).
+      # 1 = everything sequential.
+      max_parallel_requests: 4
+      retry_count: 3
+      timeout: 60
+      verify_ssl: false
+
+    api_credentials:
+      # API key created in the Dynamic Workload Console, sent as a Bearer token.
+      api_token: ${HCL_WA_API_TOKEN}
+
+    alerts:
+      # Current-run commonStatus values that trigger each alert.
+      error_statuses: ["ERROR"]
+      running_statuses: ["RUNNING"]
+      # Internal statuses (compositeStatus.status) also checked for run time,
+      # whatever their commonStatus. A started job in WAIT has commonStatus
+      # WAITING but has been running since its actualStartTime.
+      running_internal_statuses: ["WAIT"]
+      # RUNNING longer than (the job's run interval + threshold_margin_minutes)
+      # -> alert. With no known interval: (average runtime of its last
+      # average_runs finished runs + threshold_margin_minutes).
+      threshold_margin_minutes: 15
+      average_runs: 10
+      # Only runs that ended in these statuses count towards the average.
+      average_run_statuses: ["SUCCESSFUL"]
+      # Run history comes from the current plan; refetch it after this.
+      history_cache_minutes: 60
+      # Last resort, for jobs with neither an interval nor a finished run in
+      # the plan (e.g. a first ad-hoc USERJOBS submission).
+      unknown_interval_max_runtime_minutes: 15
+      # Job stream definitions and run cycle groups change rarely; refetch after this.
+      schedule_cache_minutes: 360
+      # After a failed schedule lookup, wait this long before asking again, so
+      # one slow endpoint does not cost a full retry cycle for every job.
+      schedule_failure_retry_minutes: 15
+
+    email:
+      # One mail per alert (one alert type on one job run), sent once. State
+      # is kept in `notifications` below, so nothing is lost or sent twice
+      # across a restart.
+      # Only PROD sends mail. While false, alerts are still recorded as
+      # PENDING (and expire as they clear); the ones still open are mailed
+      # once it is switched on.
+      enabled: false
+      # Shown in the subject: "[QA] HWA job error: ...".
+      environment: "QA"
+      # How mail is sent. Only "log" (write the mail to the log) exists until
+      # the transport (SMTP relay / Microsoft Graph) is decided.
+      transport: "log"
+      from: ""
+      to: []
+      cc: []
+      # Link to the Dynamic Workload Console in every mail ("" for none).
+      dwc_url: "https://eurdc01eaql051.nws.nexperia.com:9443/console/"
+      # Times the mail server may refuse a mail (permanent 5xx error) before
+      # the alert is marked FAILED. Runs where the server is unreachable or
+      # answers with a temporary error are not counted.
+      max_attempts: 3
+      # Alerts never mailed (still shown in HCL_JOB_ALERTS). A rule matches
+      # when all its fields match; * and ? wildcards, case ignored. Fields:
+      # job_stream_workstation, job_stream_name, job_name, workstation, folder.
+      # e.g.  - {folder: "/NEXPERIA/TEST/*"}
+      #       - {job_stream_name: "D_ALL_*", job_name: "PING"}
+      exclude: []
+
+    notifications:
+      # Mail state of every alert, kept until retention_days after the alert
+      # was last seen open. Not replaced each run: recreating it mails every
+      # open alert again.
+      retention_days: 30
+      sql_table_name: "HCL_JOB_ALERT_NOTIFICATIONS"
+      sql_pk: ["alert_key"]
+      sql_pk_constraint_name: "PK_HCL_JOB_ALERT_NOTIFICATIONS"
+      sql_columns: |
+        {
+          "alert_key": "VARCHAR(200)",
+          "alert_type": "VARCHAR(32)",
+          "alert_message": "NVARCHAR(1000)",
+          "job_id": "VARCHAR(64)",
+          "job_name": "VARCHAR(255)",
+          "job_stream_name": "VARCHAR(255)",
+          "job_stream_workstation": "VARCHAR(128)",
+          "workstation": "VARCHAR(128)",
+          "folder": "VARCHAR(512)",
+          "job_number": "BIGINT",
+          "status": "VARCHAR(16)",
+          "attempts": "INT",
+          "last_error": "NVARCHAR(1000)",
+          "first_detected_CET": "DATETIME2(0)",
+          "first_detected_IST": "DATETIME2(0)",
+          "last_seen_CET": "DATETIME2(0)",
+          "last_seen_IST": "DATETIME2(0)",
+          "last_attempt_CET": "DATETIME2(0)",
+          "last_attempt_IST": "DATETIME2(0)",
+          "sent_CET": "DATETIME2(0)",
+          "sent_IST": "DATETIME2(0)",
+          "closed_CET": "DATETIME2(0)",
+          "closed_IST": "DATETIME2(0)"
+        }
+
+    destination:
+      # Full sync: every run replaces the table with the alerts open right now.
+      # Times are stored naive in CET and IST, like the other BACC tables.
+      sql_table_name: "HCL_JOB_ALERTS"
+      sql_pk: ["alert_key"]
+      sql_pk_constraint_name: "PK_HCL_JOB_ALERTS"
+      sql_columnar_index_name: ""
+      sql_columns: |
+        {
+          "alert_key": "VARCHAR(200)",
+          "alert_type": "VARCHAR(32)",
+          "alert_message": "NVARCHAR(1000)",
+          "job_id": "VARCHAR(64)",
+          "job_name": "VARCHAR(255)",
+          "job_stream_name": "VARCHAR(255)",
+          "job_stream_workstation": "VARCHAR(128)",
+          "workstation": "VARCHAR(128)",
+          "folder": "VARCHAR(512)",
+          "job_number": "BIGINT",
+          "common_status": "VARCHAR(32)",
+          "internal_status": "VARCHAR(32)",
+          "return_code": "INT",
+          "sched_time_CET": "DATETIME2(0)",
+          "sched_time_IST": "DATETIME2(0)",
+          "actual_start_time_CET": "DATETIME2(0)",
+          "actual_start_time_IST": "DATETIME2(0)",
+          "actual_end_time_CET": "DATETIME2(0)",
+          "actual_end_time_IST": "DATETIME2(0)",
+          "runtime_minutes": "FLOAT",
+          "interval_minutes": "FLOAT",
+          "interval_source": "VARCHAR(64)",
+          "threshold_minutes": "FLOAT",
+          "average_runtime_minutes": "FLOAT",
+          "average_runs": "INT",
+          "first_detected_CET": "DATETIME2(0)",
+          "first_detected_IST": "DATETIME2(0)",
+          "last_checked_CET": "DATETIME2(0)",
+          "last_checked_IST": "DATETIME2(0)"
+        }

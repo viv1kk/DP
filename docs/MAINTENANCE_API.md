@@ -432,6 +432,8 @@ The lists come from the backend config and should be read from the API at runtim
 | `ZBX_HOSTS` | `ZABBIX_HOSTS` | Clears the delta cache. |
 | `ZBX_HOST_PROBLEMS` | `ZABBIX_HOST_PROBLEMS` | Clears the delta cache. |
 | `BACC_Service_Monitoring` | `ZABBIX_SERVICE_MONITORING` | |
+| `HCL_JOB_ALERTS` | `HCL_JOB_ALERTS` | Fully replaced every run, so a truncate only lasts until the next run. |
+| `HCL_JOB_ALERT_NOTIFICATIONS` | `HCL_JOB_ALERTS` | Mail state of every alert. Truncating or recreating it forgets what was mailed, so every alert still open is mailed again on the next run. |
 
 `BACC_ETL_JOB_CONTROL` (last run status per job) cannot be reset because its schema is not defined in the backend config. Read it with `GET /maintenance/job-status`.
 

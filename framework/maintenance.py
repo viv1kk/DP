@@ -136,6 +136,7 @@ PIPELINES: Dict[str, PipelineRef] = {
     "ZABBIX_HOSTS": PipelineRef("pipelines.zabbix.hosts.pipeline", "ZABBIX_HOSTS"),
     "ZABBIX_HOST_PROBLEMS": PipelineRef("pipelines.zabbix.host_problems.pipeline", "ZABBIX_HOST_PROBLEMS"),
     "ZABBIX_SERVICE_MONITORING": PipelineRef("pipelines.zabbix.service_monitoring.pipeline", "ZABBIX_SERVICE_MONITORING"),
+    "HCL_JOB_ALERTS": PipelineRef("pipelines.hcl.job_alerts.pipeline", "HCL_JOB_ALERTS"),
 }
 
 # Pipelines that read another pipeline's table and must also be stopped
