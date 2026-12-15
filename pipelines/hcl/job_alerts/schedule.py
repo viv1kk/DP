@@ -129,30 +129,101 @@ class IntervalResolver:
     are reused for `cache_minutes`.
     """
 
-    def __init__(self, connector, cache_minutes, logger):
+    def __init__(self, connector, cache_minutes, logger, failure_retry_minutes=15):
         self.connector = connector
         self.cache_seconds = cache_minutes * 60
+        self.failure_retry_seconds = failure_retry_minutes * 60
         self.logger = logger
         self._definitions = {}       # job stream name -> (fetched_at, [definitions])
+        self._definition_failures = {}  # job stream name -> (failed_at, error)
         self._groups = None          # run cycle group key -> group definition
         self._groups_fetched_at = 0.0
+        self._groups_failure = None  # (failed_at, error) of the last failed listing
 
     def _expired(self, fetched_at):
         return time.monotonic() - fetched_at > self.cache_seconds
 
+    def _recent_failure(self, failure):
+        """Re-raise a lookup that failed within failure_retry_minutes.
+
+        A failed fetch has already spent its full retry cycle (minutes, for a
+        timing-out endpoint). Without this, every running job that needs the
+        same data would spend it again in the same run.
+        """
+        if failure and time.monotonic() - failure[0] < self.failure_retry_seconds:
+            raise RuntimeError(f"skipped, failed {int(time.monotonic() - failure[0])}s ago: {failure[1]}")
+
     def _run_cycle_groups(self):
         if self._groups is None or self._expired(self._groups_fetched_at):
-            groups = self.connector.fetch_run_cycle_groups()
+            self._recent_failure(self._groups_failure)
+            try:
+                groups = self.connector.fetch_run_cycle_groups()
+            except Exception as e:
+                self._groups_failure = (time.monotonic(), e)
+                raise
             self._groups = {g.get("key"): g for g in groups}
             self._groups_fetched_at = time.monotonic()
+            self._groups_failure = None
         return self._groups
 
     def _definitions_named(self, name):
         cached = self._definitions.get(name)
         if cached is None or self._expired(cached[0]):
-            cached = (time.monotonic(), self.connector.fetch_jobstream_definitions(name))
+            self._recent_failure(self._definition_failures.get(name))
+            try:
+                cached = (time.monotonic(), self.connector.fetch_jobstream_definitions(name))
+            except Exception as e:
+                self._definition_failures[name] = (time.monotonic(), e)
+                raise
             self._definitions[name] = cached
+            self._definition_failures.pop(name, None)
         return cached[1]
+
+    def _needs_fetch(self, name):
+        cached = self._definitions.get(name)
+        if cached is not None and not self._expired(cached[0]):
+            return False
+        failure = self._definition_failures.get(name)
+        return not (failure and time.monotonic() - failure[0] < self.failure_retry_seconds)
+
+    def prefetch(self, job_stream_names):
+        """Fetch the schedule data a run will need up front, in parallel.
+
+        Definitions of every job stream not cached yet are requested at once;
+        then, only if one of them uses a run cycle group, the group listing
+        (whose pages the connector also fetches in parallel). resolve() then
+        works from the cache. Failures are recorded exactly as resolve() would
+        record them, so the back-off applies; nothing here raises.
+        """
+        job_stream_names = {n for n in job_stream_names if n}
+        names = sorted(n for n in job_stream_names if self._needs_fetch(n))
+        if names:
+            started = time.monotonic()
+            for name, result in self.connector.parallel_map(self.connector.fetch_jobstream_definitions, names):
+                if isinstance(result, Exception):
+                    self._definition_failures[name] = (time.monotonic(), result)
+                    self.logger.warning(f"Schedule lookup failed for {name}: {result}")
+                else:
+                    self._definitions[name] = (time.monotonic(), result)
+                    self._definition_failures.pop(name, None)
+            self.logger.info(f"Fetched {len(names)} job stream definitions in {time.monotonic() - started:.1f}s")
+
+        uses_groups = any(
+            rc.get("type") == "group" and not rc.get("repeatInterval")
+            for name in job_stream_names if name in self._definitions
+            for d in self._definitions[name][1]
+            for rc in (d.get("def") or {}).get("runCycles") or []
+        )
+        if uses_groups:
+            try:
+                started = time.monotonic()
+                fresh = self._groups is None or self._expired(self._groups_fetched_at)
+                self._run_cycle_groups()
+                if fresh:
+                    self.logger.info(f"Fetched {len(self._groups)} run cycle groups in "
+                                     f"{time.monotonic() - started:.1f}s")
+            except Exception as e:
+                self.logger.warning(f"Run cycle group lookup failed: {e}")
 
     def _definition_for(self, job_stream_name, job_stream_workstation, folder, now):
         """The definition of this job's stream: same workstation and folder, valid now."""
