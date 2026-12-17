@@ -119,7 +119,7 @@ class HCL_JOB_ALERTS(BasePipeline):
         try:
             self.data = self.extract()
             self.df = self.transform(data=self.data)
-            self.alerts = self.track(alerts=self.detect(df=self.df))
+            self.alerts = self.flag_excluded(alerts=self.track(alerts=self.detect(df=self.df)))
             self.log_new(alerts=self.alerts)
             self.load(alerts=self.alerts)
             # Last, so a run that failed anywhere before mails nothing.
@@ -228,6 +228,15 @@ class HCL_JOB_ALERTS(BasePipeline):
         return alerts
 
 
+    def flag_excluded(self, alerts:list)->list:
+        """Set mail_excluded on each alert: matched by a rule of the exclusion
+        CSV, so never mailed. Shown in HCL_JOB_ALERTS and used by notify()."""
+        rules = self.exclusions.rules()
+        for a in alerts:
+            a["mail_excluded"] = is_excluded(a, rules)
+        return alerts
+
+
     def log_new(self, alerts:list):
         new = [a for a in alerts if a["is_new"]]
         self.logger.info(f"{len(alerts)} open alerts, {len(new)} new")
@@ -242,8 +251,7 @@ class HCL_JOB_ALERTS(BasePipeline):
         """Mail each open alert not mailed yet, one mail per alert."""
         cfg = self.hcl_config
         now = datetime.now(timezone.utc)
-        rules = self.exclusions.rules()
-        tracked = [a for a in alerts if not is_excluded(a, rules)]
+        tracked = [a for a in alerts if not a["mail_excluded"]]
         if len(tracked) < len(alerts):
             self.logger.info(f"{len(alerts) - len(tracked)} open alerts excluded from mail")
 
