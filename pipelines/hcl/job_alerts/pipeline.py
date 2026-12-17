@@ -9,7 +9,7 @@ from framework.base_pipeline import BasePipeline
 from framework.decorators import pipeline_run_status, singleton_init_once
 from framework.logger import get_logger, log_exception, add_file_handler, format_error
 from framework.mssql_table_reset import MSSQL_TABLE_MANAGER
-from framework.paths import LOG_DIR
+from framework.paths import LOG_DIR, DATA_DIR
 from .extract import extract_data
 from .transform import transform
 from .schedule import IntervalResolver, parse_duration_minutes
@@ -17,7 +17,8 @@ from .history import RuntimeHistory
 from .alerts import evaluate, JOB_LONG_RUNNING
 from .load import load_data, read_first_detected
 from .notifications import NotificationStore
-from .mailer import (build_message, mail_order, is_excluded, make_sender, MailRejected, MailUnavailable)
+from .mailer import (build_message, mail_order, is_excluded, make_sender, ExclusionList,
+                     MailRejected, MailUnavailable)
 
 
 def describe(alert:dict)->str:
@@ -81,7 +82,14 @@ class HCL_JOB_ALERTS(BasePipeline):
             retention_days=self.hcl_config.notification_retention_days,
             logger=self.logger,
         )
-        self.mail_sender = make_sender(self.hcl_config.email_transport, self.logger)
+        # With mail off nothing is sent, so the relay settings are not needed:
+        # fall back to the log sender rather than build one for an empty host.
+        cfg = self.hcl_config
+        self.mail_sender = make_sender(cfg.email_transport if cfg.email_enabled else "log",
+                                       self.logger, smtp=cfg.email_smtp)
+        # Edited from the BACC UI (maintenance file hcl_job_alert_exclusions);
+        # re-read on the next run after it changes.
+        self.exclusions = ExclusionList(DATA_DIR / cfg.email_exclude_file, self.logger)
 
         self.connector = HCL_CONNECTOR(config=self.hcl_config)
         self.resolver = IntervalResolver(
@@ -234,7 +242,8 @@ class HCL_JOB_ALERTS(BasePipeline):
         """Mail each open alert not mailed yet, one mail per alert."""
         cfg = self.hcl_config
         now = datetime.now(timezone.utc)
-        tracked = [a for a in alerts if not is_excluded(a, cfg.email_exclude)]
+        rules = self.exclusions.rules()
+        tracked = [a for a in alerts if not is_excluded(a, rules)]
         if len(tracked) < len(alerts):
             self.logger.info(f"{len(alerts) - len(tracked)} open alerts excluded from mail")
 

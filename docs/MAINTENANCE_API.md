@@ -87,7 +87,7 @@ POST /pipeline/{name} {"method":"run", ...}   → restart
 What happens on upload:
 
 1. The extension must match the current file (`accepted_extension`). Otherwise `400 INVALID_FILE`.
-2. The upload is parsed the same way the pipeline reads it, with the same encoding, and must contain every column in `required_columns` plus at least one data row. Otherwise `400 INVALID_FILE`, with `missing_columns` and `found_columns` included.
+2. The upload is parsed the same way the pipeline reads it, with the same encoding, and must contain every column in `required_columns` plus at least one data row (except `hcl_job_alert_exclusions`, where a header-only file means no exclusions). Otherwise `400 INVALID_FILE`, with `missing_columns` and `found_columns` included.
 3. The current file is copied to `<its folder>/archive/<name>__<YYYYMMDD_HHMMSS><ext>`, timestamped in IST.
 4. The upload replaces the current file and **takes the current file's name**, whatever it was called on the user's machine. A user can upload `SAP_URLs_new_final.csv` and it is saved as `SAP_URLs_V1.csv`.
 
@@ -445,6 +445,7 @@ The lists come from the backend config and should be read from the API at runtim
 | `sap_urls` | `data/sap/SAP_URLs_V1.csv` (latin1) | `SAP_URL_MONITORING` | `Instance Number`, `Solution`, `Environment`, `SID`, `Location`, `Hostname`, `Application Category`, `Application stack`, `link to Fiori Launchpad`, `Central Web Dispatcher`, `DB Type`, `Cluster`, `OS  Type`, `OS version` | On the next `recreate` of `Phoenix_Landscape_URLs_V1` |
 | `zabbix_item_name_mapping` | `data/zabbix/host_problems/item_name_mapping.csv` | `ZABBIX_HOST_PROBLEMS` | `name`, `category` | Next run |
 | `zabbix_service_itemids` | `data/zabbix/service_monitoring/service_monitoring_itemids.csv` | `ZABBIX_SERVICE_MONITORING` | `itemids` | Next run |
+| `hcl_job_alert_exclusions` | `data/hcl/HCL_JOB_ALERT_EXCLUSIONS.csv` (utf-8, BOM allowed) | `HCL_JOB_ALERTS` | `job_stream_workstation`, `job_stream_name`, `job_name`, `workstation`, `folder` (optional `comment`) | Next run. A header-only file (no exclusions) is valid; every other file needs at least one data row. |
 
 `OS  Type` has **two spaces**. It matches the existing file and the SQL column.
 

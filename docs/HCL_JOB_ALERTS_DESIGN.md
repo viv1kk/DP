@@ -40,7 +40,7 @@ How `HCL_JOB_ALERTS` mails its alerts, and why it is built this way. For how to 
 
 ### Not decided yet
 
-- **Transport.** SMTP relay or Microsoft Graph. Until then mails are written to the pipeline log (`transport: log`).
+- **Transport.** Anonymous (IP-based) SMTP relay, no authentication (`transport: smtp`). `transport: log` still writes mails to the pipeline log.
 - **PROD values.** Recipients, sender address and the PROD DWC URL.
 
 ## Design
@@ -135,9 +135,9 @@ A deployment that has not been configured sends nothing. Alerts are still record
 
 Rows are deleted 30 days after the alert was last seen open, not 30 days after it was detected. A job that runs (or stays in error) for more than 30 days would otherwise lose its row and be mailed again.
 
-### D12. Pluggable transport, `log` until one is chosen
+### D12. Pluggable transport; SMTP relay chosen
 
-Everything except the actual send can be built and tested now. A real sender only has to implement `send(message)` and raise `MailRejected` or `MailUnavailable` correctly. That classification is the one piece D8 depends on.
+A sender implements `send(message)` and raises `MailRejected` or `MailUnavailable`. D8 depends on that classification. The SMTP sender (`SmtpSender`) uses an anonymous relay, as the existing server scripts do. It opens one connection per mail, so a dropped connection affects one alert only. A 5xx reply is `MailRejected`. A 4xx reply, a refused connection, a timeout or a disconnect is `MailUnavailable`. Partial recipient refusal counts as sent, because resending would duplicate the mail for the recipients who got it. With `enabled: false` the pipeline builds the log sender, so an empty relay host never matters.
 
 ### D13. No locking for concurrent instances
 

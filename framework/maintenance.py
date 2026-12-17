@@ -61,6 +61,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from config.hcl_config import HCL_CONFIG
 from config.mssql_config import MSSQL_Config
 from config.sap_config import SAP_URL_MONITORING_CONFIG
 from config.sql_tbl_config import TableConfig
@@ -166,6 +167,7 @@ class ResolvedFile:
     path: Path
     encoding: Optional[str]          # None = Excel
     required_columns: Tuple[str, ...]
+    allow_empty: bool = False        # a file with a header and no rows is valid
 
 
 @dataclass(frozen=True)
@@ -214,6 +216,19 @@ def _resolve_zabbix_service_itemids() -> ResolvedFile:
     )
 
 
+def _resolve_hcl_job_alert_exclusions() -> ResolvedFile:
+    # Path lives in hcl_config.yaml; the pipeline reads it with the same encoding.
+    from pipelines.hcl.job_alerts.mailer import EXCLUDE_ENCODING, EXCLUDE_FIELDS
+    cfg = HCL_CONFIG(file="hcl_config.yaml", pipeline_name="HCL_JOB_ALERTS")
+    return ResolvedFile(
+        path=DATA_DIR / cfg.email_exclude_file,
+        encoding=EXCLUDE_ENCODING,
+        required_columns=EXCLUDE_FIELDS,
+        # No exclusions is a valid list.
+        allow_empty=True,
+    )
+
+
 def _rebuild_hawk_cache():
     # The inventory is read once, when the singleton is built. Rebuild it so
     # the new file is used now rather than at the next backend restart.
@@ -258,6 +273,14 @@ DATA_FILES: Dict[str, DataFileSpec] = {
             applies="On the next pipeline run: the cached item id list is cleared.",
             resolve=_resolve_zabbix_service_itemids,
             after_replace=_clear_service_itemids_cache,
+        ),
+        DataFileSpec(
+            file_id="hcl_job_alert_exclusions",
+            pipeline="HCL_JOB_ALERTS",
+            description="HCL WA job alerts that are not mailed: one rule per row, blank cell = any value, "
+                        "* and ? wildcards, case ignored.",
+            applies="On the next pipeline run: the pipeline re-reads the file when it changes.",
+            resolve=_resolve_hcl_job_alert_exclusions,
         ),
     )
 }
@@ -696,7 +719,7 @@ class Maintenance:
             )
 
         rows = len(df[list(target.required_columns)].dropna(how="all"))
-        if rows == 0:
+        if rows == 0 and not target.allow_empty:
             raise MaintenanceInvalid("The uploaded file has no data rows.", code="INVALID_FILE")
         return rows
 

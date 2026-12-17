@@ -70,7 +70,7 @@ The rows also record `attempts`, `last_error`, and the first detected, last seen
 
 **Switching it on.** While `email.enabled` is false, alerts are still recorded as `PENDING` and expire as they clear. Once it is switched on, every alert still open is mailed, including any that were already open at go-live. Only PROD is meant to have it on. For testing, point `email.to` at yourself and set `email.environment`, which is shown in the subject (`[QA] HWA job error: ...`).
 
-**Transport.** Not decided yet: `transport: log` writes the mail to the pipeline log. A real sender (SMTP relay or Microsoft Graph) goes in `mailer.py`. It must raise `MailUnavailable` for server or connection problems and `MailRejected` for permanent refusals.
+**Transport.** `transport: smtp` sends through an anonymous (IP-based) SMTP relay with no login, one connection per mail. Set `email.smtp.host` before enabling. A 5xx reply (bad recipient, relay denied) raises `MailRejected` and counts towards `max_attempts`. An unreachable relay, a timeout or a 4xx reply raises `MailUnavailable` and does not count. If only some recipients are refused, the mail counts as sent and the refused ones are logged. `transport: log` writes the mail to the pipeline log instead. While `enabled` is false nothing is sent, whatever the transport.
 
 **Same run, alert comes back.** An alert whose row is `SENT` is never mailed again, even if it clears (e.g. the job is set to SUCC) and later reappears with the same job number. That case has not been seen in practice. If it turns out to matter, it is a change to step 1 above.
 
@@ -114,11 +114,14 @@ POST /pipeline/register
 | `alerts.schedule_failure_retry_minutes` | `15` | After a failed schedule lookup, how long to wait before trying it again. Jobs needing it use the fixed limit meanwhile. |
 | `email.enabled` | `false` | Send mail. Only PROD should have it on. |
 | `email.environment` | `QA` | Shown in the subject, e.g. `[QA]` |
-| `email.transport` | `log` | How mail is sent. Only `log` (write the mail to the log) for now. |
-| `email.from`, `email.to`, `email.cc` | | Sender and recipients. `to` must be set when `enabled` is true. |
+| `email.transport` | `smtp` | `smtp` (anonymous SMTP relay) or `log` (write the mail to the log) |
+| `email.smtp.host`, `email.smtp.port` | `""`, `25` | The SMTP relay. `host` must be set when `enabled` is true. |
+| `email.smtp.timeout_seconds` | `30` | Connect and reply timeout |
+| `email.smtp.starttls` | `false` | Upgrade to TLS with STARTTLS (no login either way) |
+| `email.from`, `email.to`, `email.cc` | | Sender and recipients. `to` must be set when `enabled` is true; `from` too with `smtp`. |
 | `email.dwc_url` | QA console | Dynamic Workload Console link in each mail; `""` for none |
 | `email.max_attempts` | `3` | Permanent refusals by the mail server before the alerts are marked `FAILED` |
-| `email.exclude` | `[]` | Rules for alerts never mailed: each a map of `job_stream_workstation`, `job_stream_name`, `job_name`, `workstation`, `folder` to a pattern (`*`, `?`, case ignored); a rule matches when all its fields match. Excluded alerts are still in `HCL_JOB_ALERTS`. |
+| `email.exclude_file` | `hcl/HCL_JOB_ALERT_EXCLUSIONS.csv` | CSV (under `data/`) of alerts never mailed. Edited from the BACC UI as maintenance file `hcl_job_alert_exclusions`; see [Mail exclusions](#mail-exclusions). |
 | `notifications.retention_days` | `30` | How long a notification row is kept after its alert was last seen open |
 | `notifications.*` | | Table name, primary key and column types of `HCL_JOB_ALERT_NOTIFICATIONS` |
 | `destination.*` | | Table name, primary key and column types of `HCL_JOB_ALERTS` |
@@ -152,3 +155,21 @@ The v2 API has no run history endpoint, so the history is taken from the current
 - **Paging needs care.** List responses can return `next: null` while more rows exist, and do not always honour `limit`. The connector pages by `offset` until `count` rows are collected, and removes duplicates by `id`.
 
 The connector only sends `GET`. The same URLs accept `PATCH`, `POST`, `PUT` and `DELETE`, which change jobs and definitions. Model queries always pass `lock=false`.
+
+## Mail exclusions
+
+Alerts matching a rule in `data/hcl/HCL_JOB_ALERT_EXCLUSIONS.csv` are not mailed. They still appear in `HCL_JOB_ALERTS`. Step-by-step editing guide for the monitoring team: [HCL_JOB_ALERT_EXCLUSIONS.md](HCL_JOB_ALERT_EXCLUSIONS.md).
+
+```csv
+job_stream_workstation,job_stream_name,job_name,workstation,folder,comment
+,,,,/NEXPERIA/TEST/*,Test folder
+,D_ALL_*,PING,,,Heartbeat job
+```
+
+- One rule per row. A rule matches when **all** its non-blank cells match. A blank cell matches anything, and a row with every pattern cell blank is ignored, so it never excludes everything.
+- `*` and `?` are wildcards, and case is ignored. `comment` and any other extra columns are ignored.
+- Save it as CSV with commas. Excel's "CSV UTF-8" works; a semicolon-separated file is rejected on upload.
+- **Editing.** In the BACC UI, the maintenance file `hcl_job_alert_exclusions` uses `GET /maintenance/files/hcl_job_alert_exclusions/download`, then `PUT` with the edited file. The previous version is archived. A file with only the header (no exclusions) is accepted.
+- **Takes effect** on the next run. The pipeline re-reads the file whenever it changes. If the file is unreadable, the rules loaded before are kept and an error is logged. If it is missing, nothing is excluded.
+- An alert that was already mailed is not affected. An alert that is excluded while still `PENDING` is not mailed, and it expires when it clears.
+
