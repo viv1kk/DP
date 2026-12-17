@@ -56,13 +56,19 @@ pipelines:
       # PENDING (and expire as they clear); the ones still open are mailed
       # once it is switched on.
       enabled: false
-      # Shown in the subject: "[QA] HWA job error: ...".
+      # Shown in the subject: "[HWA ALERT][QA][JOB ERROR] ...".
       environment: "QA"
-      # How mail is sent. Only "log" (write the mail to the log) exists until
-      # the transport (SMTP relay / Microsoft Graph) is decided.
-      transport: "log"
-      from: ""
-      to: []
+      # How mail is sent once enabled:
+      #   "smtp"  anonymous (IP-based) SMTP relay, no login: set smtp.host.
+      #   "log"   write the mail to the pipeline log, send nothing.
+      transport: "smtp"
+      smtp:
+        host: ""            # the SMTP relay; required when enabled
+        port: 25
+        timeout_seconds: 30
+        starttls: false     # true only if the relay offers STARTTLS
+      from: "Nexperia-OneEngine@nexperia.com"
+      to: ["vivek.kohli@nexperia.com"]
       cc: []
       # Link to the Dynamic Workload Console in every mail ("" for none).
       dwc_url: "https://eurdc01eaql051.nws.nexperia.com:9443/console/"
@@ -70,12 +76,13 @@ pipelines:
       # the alert is marked FAILED. Runs where the server is unreachable or
       # answers with a temporary error are not counted.
       max_attempts: 3
-      # Alerts never mailed (still shown in HCL_JOB_ALERTS). A rule matches
-      # when all its fields match; * and ? wildcards, case ignored. Fields:
-      # job_stream_workstation, job_stream_name, job_name, workstation, folder.
-      # e.g.  - {folder: "/NEXPERIA/TEST/*"}
-      #       - {job_stream_name: "D_ALL_*", job_name: "PING"}
-      exclude: []
+      # Alerts never mailed (still shown in HCL_JOB_ALERTS), one rule per row
+      # of this CSV (path relative to data/). Edited from the BACC UI as the
+      # maintenance file "hcl_job_alert_exclusions"; picked up on the next run.
+      # Columns: job_stream_workstation, job_stream_name, job_name,
+      # workstation, folder, comment. A rule matches when all its non-blank
+      # cells match; * and ? wildcards, case ignored.
+      exclude_file: "hcl/HCL_JOB_ALERT_EXCLUSIONS.csv"
 
     notifications:
       # Mail state of every alert, kept until retention_days after the alert

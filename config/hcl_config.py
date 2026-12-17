@@ -38,14 +38,25 @@ class HCL_CONFIG:
         self.email_cc = list(email.get("cc") or [])
         self.email_dwc_url = str(email.get("dwc_url") or "")
         self.email_max_attempts = max(1, int(email.get("max_attempts", 3)))
-        self.email_exclude = [dict(rule) for rule in (email.get("exclude") or [])]
-        allowed = {"job_stream_workstation", "job_stream_name", "job_name", "workstation", "folder"}
-        for rule in self.email_exclude:
-            unknown = set(rule) - allowed
-            if unknown:
-                raise ValueError(f"email.exclude: unknown field(s) {sorted(unknown)}; allowed {sorted(allowed)}")
+        if "exclude" in email:
+            raise ValueError("email.exclude has moved to the CSV named by email.exclude_file "
+                             "(managed through the maintenance API)")
+        # Relative to the data folder.
+        self.email_exclude_file = str(email.get("exclude_file") or "hcl/HCL_JOB_ALERT_EXCLUSIONS.csv")
+        smtp = email.get("smtp") or {}
+        self.email_smtp = {
+            "host": str(smtp.get("host") or ""),
+            "port": int(smtp.get("port") or 25),
+            "timeout": float(smtp.get("timeout_seconds") or 30),
+            "starttls": bool(smtp.get("starttls", False)),
+        }
         if self.email_enabled and not self.email_to:
             raise ValueError("email.enabled is true but email.to is empty")
+        if self.email_enabled and self.email_transport == "smtp":
+            if not self.email_smtp["host"]:
+                raise ValueError("email.transport is smtp but email.smtp.host is empty")
+            if not self.email_from:
+                raise ValueError("email.transport is smtp but email.from is empty")
 
         notifications = pipe_conf["notifications"]
         self.notification_retention_days = float(notifications.get("retention_days", 30))
