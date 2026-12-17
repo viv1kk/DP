@@ -61,6 +61,7 @@ def to_frame(alerts:list, columns:list)->pd.DataFrame:
         for field in ("runtime_minutes", "interval_minutes", "threshold_minutes", "average_runtime_minutes"):
             row[field] = _number(row[field], float)
         row["average_runs"] = _number(row["average_runs"], int)
+        row["mail_excluded"] = bool(a.get("mail_excluded"))
         for field, prefix in TIME_FIELDS.items():
             row[f"{prefix}_CET"] = _naive(a.get(field), CET)
             row[f"{prefix}_IST"] = _naive(a.get(field), IST)

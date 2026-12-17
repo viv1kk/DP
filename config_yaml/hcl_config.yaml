@@ -153,6 +153,7 @@ pipelines:
           "threshold_minutes": "FLOAT",
           "average_runtime_minutes": "FLOAT",
           "average_runs": "INT",
+          "mail_excluded": "BIT",
           "first_detected_CET": "DATETIME2(0)",
           "first_detected_IST": "DATETIME2(0)",
           "last_checked_CET": "DATETIME2(0)",

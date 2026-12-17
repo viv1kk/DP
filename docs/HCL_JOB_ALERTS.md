@@ -28,6 +28,7 @@ One row per open alert, keyed by `alert_key` = `<alert_type>|<job_id>|<job_numbe
 | `interval_minutes`, `interval_source` | The job's run interval and where it came from, for both alert types (see below). NULL with a reason in `interval_source` when unknown. |
 | `threshold_minutes` | Long-running alerts only: the runtime limit that was exceeded. NULL for errors. |
 | `average_runtime_minutes`, `average_runs` | Both alert types: the job's average runtime over its last (up to `average_runs` config, 10) successful runs in the current plan, and how many runs that average covers. NULL and 0 when the plan holds no successful run of the job. Used as the threshold basis only when the interval is unknown. |
+| `mail_excluded` | 1 when the alert matches a rule of the mail exclusion CSV (`email.exclude_file`), so it is never mailed; 0 otherwise. |
 | `first_detected_*` | When the alert was first seen. Kept across runs, and across a backend restart (read back from the table on the first run). |
 | `last_checked_*` | Time of the run that wrote the row |
 
