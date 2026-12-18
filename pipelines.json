@@ -1,0 +1,87 @@
+[
+{
+  "name": "TIBCO_EMS",
+  "module": "pipelines.tibco.ems.pipeline",
+  "class_name": "TIBCO_EMS",
+  "interval": 120
+},
+{
+  "name": "TIBCO_HAWK",
+  "module": "pipelines.tibco.hawk.pipeline",
+  "class_name": "TIBCO_HAWK",
+  "interval": 300
+},
+
+{
+  "name": "TIBCO_TRA_LOG",
+  "module": "pipelines.tibco.tra_log.pipeline",
+  "class_name": "TIBCO_TRA_LOG",
+  "interval": 300
+},
+{
+  "name": "TIBCO_AUDIT_OPERATIONAL_ERRORS",
+  "module": "pipelines.tibco.operational_errors.pipeline",
+  "class_name": "TIBCO_AUDIT_OPERATIONAL_ERRORS",
+  "interval": 60
+},
+{
+  "name": "TIBCO_B2B_ERRORS",
+  "module": "pipelines.tibco.b2b.pipeline",
+  "class_name": "TIBCO_B2B_ERRORS",
+  "interval": 120
+},
+{
+  "name": "SAP_URL_MONITORING",
+  "module": "pipelines.sap.url_monitoring.pipeline",
+  "class_name": "SAP_URL_MONITORING",
+  "interval": 120
+},
+{
+  "name": "SAP_SOLMAN",
+  "module": "pipelines.sap.solman.pipeline",
+  "class_name": "SAP_SOLMAN",
+  "interval": 120
+},
+{
+  "name": "SNOW_OPEN_INCIDENTS",
+  "module": "pipelines.servicenow.open_incident.pipeline",
+  "class_name": "SNOW_OPEN_INCIDENTS",
+  "interval": 120
+},
+{
+  "name": "ZABBIX_HOST_GROUP",
+  "module": "pipelines.zabbix.host_group.pipeline",
+  "class_name": "ZABBIX_HOST_GROUP",
+  "interval": 300
+},
+{
+  "name": "ZABBIX_HOSTS",
+  "module": "pipelines.zabbix.hosts.pipeline",
+  "class_name": "ZABBIX_HOSTS",
+  "interval": 300
+},
+{
+  "name": "ZABBIX_HOST_PROBLEMS",
+  "module": "pipelines.zabbix.host_problems.pipeline",
+  "class_name": "ZABBIX_HOST_PROBLEMS",
+  "interval": 300
+},
+{
+  "name": "ZABBIX_SERVICE_MONITORING",
+  "module": "pipelines.zabbix.service_monitoring.pipeline",
+  "class_name": "ZABBIX_SERVICE_MONITORING",
+  "interval": 120
+},
+{
+  "name": "HAWK_APPLICATION_MONITORING",
+  "module": "pipelines.hawk.pipeline",
+  "class_name": "HAWK_APPLICATION_MONITORING",
+  "interval": 120
+},
+{
+  "name": "HCL_JOB_ALERTS", 
+  "module": "pipelines.hcl.job_alerts.pipeline", 
+  "class_name": "HCL_JOB_ALERTS", 
+  "interval": 120
+}
+]
